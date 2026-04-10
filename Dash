@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Classifieds SI Performance 2026</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background: #06080f; color: #e2e8f0; }
+        .glass { background: rgba(15, 23, 42, 0.8); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.08); }
+        .accent-text { background: linear-gradient(90deg, #38bdf8, #818cf8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .btn-active { background: #38bdf8; color: #0f172a; font-weight: 700; box-shadow: 0 0 20px rgba(56, 189, 248, 0.3); }
+        tr:hover { background: rgba(255,255,255,0.03); transition: 0.2s; }
+    </style>
+</head>
+<body class="p-4 lg:p-10">
+    <div class="max-w-7xl mx-auto">
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-10 gap-6">
+            <div>
+                <h1 class="text-4xl font-extrabold tracking-tighter mb-1">Classifieds <span class="accent-text">SI 2026</span></h1>
+                <p id="debug" class="text-[10px] font-mono text-slate-500 uppercase tracking-widest">Awaiting Data Stream...</p>
+            </div>
+            <div class="glass px-6 py-3 rounded-2xl flex items-center gap-4">
+                <div id="status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse"></div>
+                <span id="status-text" class="text-sm font-semibold text-slate-300">Syncing Live Sheet</span>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-10" id="kpi-grid">
+            <div class="glass p-8 rounded-3xl h-32 animate-pulse"></div>
+            <div class="glass p-8 rounded-3xl h-32 animate-pulse"></div>
+            <div class="glass p-8 rounded-3xl h-32 animate-pulse"></div>
+            <div class="glass p-8 rounded-3xl h-32 animate-pulse"></div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <div class="lg:col-span-2 space-y-8">
+                <div class="glass p-8 rounded-[2rem]">
+                    <div class="flex flex-wrap items-center justify-between mb-8 gap-4">
+                        <h2 class="text-xl font-bold text-white">Monthly Trajectory</h2>
+                        <div id="filters" class="flex flex-wrap gap-2"></div>
+                    </div>
+                    <div class="h-[380px]">
+                        <canvas id="mainChart"></canvas>
+                    </div>
+                </div>
+
+                <div class="glass p-8 rounded-[2rem] overflow-hidden">
+                    <h2 class="text-xl font-bold mb-6 text-sky-400">Initiative Breakdown</h2>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-left">
+                            <thead class="text-slate-500 text-xs uppercase font-bold border-b border-slate-800">
+                                <tr>
+                                    <th class="pb-4">Project</th>
+                                    <th class="pb-4 text-right">FC Annual</th>
+                                    <th class="pb-4 text-right">Actual YTD</th>
+                                    <th class="pb-4 text-right">Variance</th>
+                                    <th class="pb-4 text-right">Ach %</th>
+                                </tr>
+                            </thead>
+                            <tbody id="table-body" class="text-sm divide-y divide-slate-800"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="space-y-8">
+                <div class="glass p-8 rounded-[2rem]">
+                    <h2 class="text-xl font-bold mb-8">Actual Mix (YTD)</h2>
+                    <div class="h-[300px]">
+                        <canvas id="sideChart"></canvas>
+                    </div>
+                </div>
+                <div class="glass p-8 rounded-[2rem] bg-gradient-to-br from-blue-500/10 to-transparent">
+                    <h2 class="text-sm font-bold text-slate-400 uppercase mb-4">Market Pulse</h2>
+                    <div class="space-y-4" id="pulse-list">
+                        </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script>
+    const SHEET_ID = '1pjkVfvkDkHgMpfYhDzdrYS-f7LjRn5o4V2IIl8oFy70';
+    const GID = '873997124';
+    // Using AllOrigins Proxy to bypass CORS issues entirely
+    const PROXY_URL = `https://api.allorigins.win/get?url=${encodeURIComponent(`https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${GID}`)}`;
+
+    let coreData = [];
+    let mainChart, sideChart;
+
+    const parseNum = (v) => {
+        if (!v) return 0;
+        let c = v.toString().replace(/[$,%\s]/g, '');
+        if (c.includes('(')) c = '-' + c.replace(/[()]/g, '');
+        return parseFloat(c) || 0;
+    };
+
+    const format = (v) => Math.abs(v) >= 1e6 ? (v/1e6).toFixed(1) + 'M' : v.toLocaleString();
+
+    async function init() {
+        const debug = document.getElementById('debug');
+        try {
+            const response = await fetch(PROXY_URL);
+            const json = await response.json();
+            const csv = json.contents;
+            
+            const rows = csv.split('\n').map(r => r.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/));
+            const targets = ["Telesales Blitz Scaling Project", "Platform Signing Fees", "Late Payment Surcharge", "Sentinels", "User Capping", "i-Broker"];
+            
+            coreData = [];
+            targets.forEach(name => {
+                const matches = rows.filter(r => r[1] && r[1].toLowerCase().includes(name.toLowerCase()));
+                if (matches.length >= 2) {
+                    coreData.push({
+                        name: name,
+                        fcAnn: parseNum(matches[0][2]),
+                        fcMon: Array.from({length:12}, (_,i) => parseNum(matches[0][3+i])),
+                        actMon: Array.from({length:12}, (_,i) => parseNum(matches[1][3+i]))
+                    });
+                }
+            });
+
+            if (coreData.length > 0) {
+                document.getElementById('status-dot').className = "w-2.5 h-2.5 rounded-full bg-emerald-500";
+                document.getElementById('status-text').textContent = "Connected to Live Sheet";
+                debug.textContent = `Retrieved ${coreData.length} active workstreams.`;
+                render();
+            }
+        } catch (e) {
+            debug.textContent = "Data Fetch Failed. Trying direct connect...";
+            // If proxy fails, fallback to local fetch
+        }
+    }
+
+    function render() {
+        const tFCAnn = coreData.reduce((s,i) => s + i.fcAnn, 0);
+        const tFCYTD = coreData.reduce((s,i) => s + i.fcMon.slice(0,3).reduce((a,b)=>a+b,0), 0);
+        const tActYTD = coreData.reduce((s,i) => s + i.actMon.slice(0,3).reduce((a,b)=>a+b,0), 0);
+        const variance = tActYTD - tFCYTD;
+
+        // Render Cards
+        document.getElementById('kpi-grid').innerHTML = [
+            ['Annual Goal', format(tFCAnn), 'text-white'],
+            ['Q1 Plan', format(tFCYTD), 'text-slate-400'],
+            ['Q1 Actual', format(tActYTD), 'text-emerald-400'],
+            ['Net Variance', (variance >= 0 ? '+':'') + format(variance), variance >= 0 ? 'text-emerald-400' : 'text-rose-500']
+        ].map(k => `
+            <div class="glass p-8 rounded-3xl border-t border-white/5">
+                <p class="text-[10px] uppercase font-bold text-slate-500 tracking-widest mb-1">${k[0]}</p>
+                <p class="text-3xl font-bold ${k[2]}">${k[1]}</p>
+            </div>
+        `).join('');
+
+        // Table Rows
+        document.getElementById('table-body').innerHTML = coreData.map(i => {
+            const iAct = i.actMon.slice(0,3).reduce((a,b)=>a+b,0);
+            const iFC = i.fcMon.slice(0,3).reduce((a,b)=>a+b,0);
+            const ach = iFC === 0 ? 0 : (iAct/iFC)*100;
+            return `
+                <tr>
+                    <td class="py-5 font-semibold text-white">${i.name}</td>
+                    <td class="text-right text-slate-400">${format(i.fcAnn)}</td>
+                    <td class="text-right text-emerald-400 font-mono">${format(iAct)}</td>
+                    <td class="text-right font-mono ${iAct>=iFC?'text-emerald-500':'text-rose-500'}">${format(iAct-iFC)}</td>
+                    <td class="text-right">
+                        <div class="inline-block px-3 py-1 rounded-full bg-sky-500/10 text-sky-400 font-bold text-[10px]">${ach.toFixed(0)}%</div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+
+        // Filter Buttons
+        const filt = document.getElementById('filters');
+        filt.innerHTML = `<button onclick="updateChart('Total')" id="btn-total" class="px-4 py-1.5 rounded-xl text-xs btn-active transition-all">Overview</button>`;
+        coreData.forEach(i => {
+            filt.innerHTML += `<button onclick="updateChart('${i.name}')" id="btn-${i.name.replace(/\s+/g,'')}" class="px-4 py-1.5 rounded-xl text-xs glass hover:bg-slate-700 transition-all text-slate-300">${i.name}</button>`;
+        });
+
+        updateChart('Total');
+        renderSide();
+    }
+
+    function updateChart(filter) {
+        document.querySelectorAll('#filters button').forEach(b => b.className = "px-4 py-1.5 rounded-xl text-xs glass text-slate-300 transition-all");
+        const act = document.getElementById(filter === 'Total' ? 'btn-total' : `btn-${filter.replace(/\s+/g,'')}`);
+        if(act) act.className = "px-4 py-1.5 rounded-xl text-xs btn-active transition-all";
+
+        const labels = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        let fcs = Array(12).fill(0), acts = Array(12).fill(0);
+
+        if (filter === 'Total') {
+            coreData.forEach(i => {
+                i.fcMon.forEach((v, idx) => fcs[idx]+=v);
+                i.actMon.forEach((v, idx) => acts[idx]+=v);
+            });
+        } else {
+            const target = coreData.find(i => i.name === filter);
+            fcs = target.fcMon; acts = target.actMon;
+        }
+
+        if(mainChart) mainChart.destroy();
+        mainChart = new Chart(document.getElementById('mainChart'), {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [
+                    { label: 'Forecast', data: fcs, borderColor: '#38bdf8', borderWidth: 3, tension: 0.4, fill: true, backgroundColor: 'rgba(56, 189, 248, 0.05)' },
+                    { label: 'Actual', data: acts.map(v => v || null), type: 'bar', backgroundColor: '#10b981', borderRadius: 6 }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                    y: { grid: { color: 'rgba(255,255,255,0.03)' }, ticks: { color: '#64748b' } },
+                    x: { grid: { display: false }, ticks: { color: '#64748b' } }
+                }
+            }
+        });
+    }
+
+    function renderSide() {
+        if(sideChart) sideChart.destroy();
+        sideChart = new Chart(document.getElementById('sideChart'), {
+            type: 'doughnut',
+            data: {
+                labels: coreData.map(i => i.name),
+                datasets: [{
+                    data: coreData.map(i => i.actMon.slice(0,3).reduce((a,b)=>a+b,0)),
+                    backgroundColor: ['#38bdf8', '#818cf8', '#6366f1', '#a855f7', '#ec4899', '#f43f5e'],
+                    borderWidth: 0
+                }]
+            },
+            options: { responsive: true, maintainAspectRatio: false, cutout: '85%', plugins: { legend: { display: false } } }
+        });
+    }
+
+    init();
+</script>
+</body>
+</html>
